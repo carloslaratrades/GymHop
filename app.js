@@ -596,7 +596,7 @@ function importStrong(text, fileUnit) {
     const m = SEED.map[name];
     const clean = m ? m[0] : name.trim();
     let ex = byName.get(clean.toLowerCase());
-    if (!ex) { ex = { id: uid(), name: clean, primary: '', secondary: '', equip: 'Machine', scope: 'gym', rest: null }; S.exercises.push(ex); byName.set(clean.toLowerCase(), ex); created.push(clean); }
+    if (!ex) { const sd = SEED.ex.find((x) => x[0].toLowerCase() === clean.toLowerCase()); ex = sd ? { id: uid(), name: sd[0], primary: sd[1], secondary: sd[2], equip: sd[3], scope: sd[4], rest: null } : { id: uid(), name: clean, primary: '', secondary: '', equip: 'Machine', scope: 'gym', rest: null }; S.exercises.push(ex); byName.set(clean.toLowerCase(), ex); if (!sd) created.push(clean); }
     const key = r[cD] + '|' + r[cW];
     if (!groups.has(key)) groups.set(key, { date: r[cD], name: r[cW], dur: parseDur(r[cDur] || ''), gyms: {}, ex: new Map() });
     const g = groups.get(key);
