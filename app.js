@@ -87,6 +87,7 @@ function previousSets(exId, gymId) {
 
 async function load() {
   await DB.open();
+  try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) { /* */ }
   S.settings = (await DB.get('settings')) || { gym: 'wg', rest: 60, wake: 'workout' };
   S.gyms = (await DB.get('gyms')) || DEFAULT_GYMS.map((g) => ({ ...g }));
   S.exercises = (await DB.get('exercises')) || seedExercises();
@@ -150,6 +151,7 @@ function render() {
   tickRest(); updateWake(); if (tab === 'progress') drawChart();
 }
 
+const IS_PREVIEW = /claude\.ai$/.test(location.hostname) || window.self !== window.top;
 function viewHome() {
   const g = gym(); const d = new Date();
   const stale = S.active && (Date.now() - (S.active.lastTouch || S.active.start)) > 3 * 3600e3;
@@ -161,6 +163,8 @@ function viewHome() {
   <span style="color:var(--mute)">${svg('down')}</span></button><span class="sub" style="padding-left:4px;font-size:12px">Tap to switch gyms</span></div>
   ${stale ? `<div class="card" style="border-color:var(--amber)"><div style="font-weight:700">Still training?</div><div class="sub">Your workout has been open for ${fmtDur((Date.now() - S.active.start) / 60000)}.</div><div class="row" style="margin-top:10px"><button class="btn sm pri" data-a="finish">Finish it</button><button class="btn sm sec" data-a="tab" data-v="workout">Resume</button></div></div>` : ''}
   ${S.active ? `<button class="btn pri big" data-a="tab" data-v="workout">Resume workout · <span class="num">${fmtClock((Date.now() - S.active.start) / 1000)}</span></button>` : `<button class="btn pri big" data-a="start">${svg('plus', 20, 2.5)} Start empty workout</button>`}
+  ${IS_PREVIEW ? '<div class="card" style="border-color:var(--amber)"><div style="font-weight:700">Preview only</div><div class="sub">Data you enter here is not kept. Use your GymHop Home Screen app to log and import.</div></div>' : ''}
+  ${!DB.db && !IS_PREVIEW ? '<div class="card" style="border-color:var(--amber)"><div style="font-weight:700">Storage is off</div><div class="sub">This browser is not letting GymHop save data. Turn off Private Browsing and reopen.</div></div>' : ''}
   ${S.workouts.length ? '' : `<div class="card stack" style="gap:8px"><h2>Bring your Strong history</h2><div class="sub">Import your Strong CSV export to see previous weights, history and progress.</div><button class="btn sec" data-a="settings">Open import</button></div>`}
   <div class="stack" style="gap:10px"><div class="row" style="justify-content:space-between"><h2>Routines</h2></div>
   ${S.routines.length ? S.routines.map((r) => `<div class="list-btn"><span style="flex:1;display:flex;flex-direction:column;gap:3px"><span style="font-weight:700">${esc(r.name)}</span><span class="sub ell">${esc(r.ex.map((x) => (exById(x.e) || {}).name).filter(Boolean).join(', '))}</span></span><button class="btn sm sec" data-a="start-routine" data-v="${r.id}">Start</button><button class="icon" style="width:38px;height:38px" data-a="routine-menu" data-v="${r.id}" aria-label="Routine options">${svg('dots', 18)}</button></div>`).join('') : '<div class="empty">No routines yet. When you finish a workout, you can save it as a routine.</div>'}
@@ -560,12 +564,15 @@ function openSettings() {
 
 // ---------- Strong import ----------
 function parseCSV(text) {
+  const first = text.slice(0, text.indexOf('\n') > 0 ? text.indexOf('\n') : text.length);
+  const cnt = (ch) => first.split(ch).length - 1;
+  const D = [',', ';', '\t'].sort((a, b) => cnt(b) - cnt(a))[0];
   const rows = []; let row = [], f = '', q = false;
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
     if (q) { if (c === '"') { if (text[i + 1] === '"') { f += '"'; i++; } else q = false; } else f += c; }
     else if (c === '"') q = true;
-    else if (c === ',') { row.push(f); f = ''; }
+    else if (c === D) { row.push(f); f = ''; }
     else if (c === '\n' || c === '\r') { if (c === '\r' && text[i + 1] === '\n') i++; row.push(f); rows.push(row); row = []; f = ''; }
     else f += c;
   }
@@ -575,10 +582,10 @@ function parseCSV(text) {
 const parseDur = (s) => { let m = 0; const h = /(\d+)h/.exec(s); const mm = /(\d+)m/.exec(s); if (h) m += 60 * +h[1]; if (mm) m += +mm[1]; return m || 45; };
 function importStrong(text, fileUnit) {
   const rows = parseCSV(text.replace(/^﻿/, ''));
-  const head = rows.shift().map((h) => h.trim());
-  const ci = (n) => head.indexOf(n);
+  const head = (rows.shift() || []).map((h) => h.trim().replace(/^"|"$/g, ''));
+  const ci = (n) => head.findIndex((h) => h.toLowerCase() === n.toLowerCase());
   const [cD, cW, cDur, cE, cSO, cWt, cR] = ['Date', 'Workout Name', 'Duration', 'Exercise Name', 'Set Order', 'Weight', 'Reps'].map(ci);
-  if (cD < 0 || cE < 0) throw new Error('This does not look like a Strong export.');
+  if (cD < 0 || cE < 0) throw new Error('This does not look like a Strong export. First line read: ' + head.slice(0, 6).join(' | '));
   const byName = new Map(S.exercises.map((e) => [e.name.toLowerCase(), e]));
   const groups = new Map(); let skipped = 0, sets = 0; const created = [];
   for (const r of rows) {
@@ -602,12 +609,14 @@ function importStrong(text, fileUnit) {
   const workouts = [];
   for (const [, g] of groups) {
     const gymId = Object.entries(g.gyms).sort((a, b) => b[1] - a[1])[0];
-    const t = new Date(g.date.replace(' ', 'T')).getTime();
+    const m2 = /(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?/.exec(g.date);
+    const t = m2 ? new Date(+m2[1], +m2[2] - 1, +m2[3], +m2[4], +m2[5], +(m2[6] || 0)).getTime() : new Date(g.date).getTime();
+    if (isNaN(t)) continue;
     workouts.push({ id: uid(), name: g.name, start: t, dur: g.dur, gym: gymId ? gymId[0] : 'ot', ex: [...g.ex].map(([e, s]) => ({ e, s })), src: 'strong' });
   }
   S.workouts = S.workouts.filter((w) => w.src !== 'strong').concat(workouts);
-  buildIndex(); save('workouts'); save('exercises');
-  return { workouts: workouts.length, sets, skipped, created: created.length };
+  buildIndex();
+  return { workouts: workouts.length, sets, skipped, created: created.length, rows: rows.length };
 }
 
 // ---------- events ----------
@@ -738,8 +747,15 @@ document.addEventListener('change', async (ev) => {
   if (t.id === 's-rest') { S.settings.rest = +t.value; save('settings'); return; }
   if (t.id === 'imp-file' && t.files[0]) {
     const st = $('#imp-status'); st.textContent = 'Importing…';
-    try { const r = importStrong(await t.files[0].text(), S.impUnit || 'lb'); st.textContent = `Imported ${fmtN(r.workouts)} workouts and ${fmtN(r.sets)} sets. Skipped ${fmtN(r.skipped)} HIIT sets.${r.created ? ' ' + r.created + ' new exercise names were added.' : ''}`; render(); }
-    catch (e) { st.textContent = 'Import failed: ' + e.message; }
+    try {
+      const r = importStrong(await t.files[0].text(), S.impUnit || 'lb');
+      if (!r.workouts) { st.textContent = `No workouts found in that file (${fmtN(r.rows)} lines read). Make sure it is the CSV from Strong's Export Data.`; return; }
+      await save('workouts'); await save('exercises');
+      const back = await DB.get('workouts'); const ok = !!(DB.db && back && back.length === S.workouts.length);
+      S.settings.lastImport = { t: Date.now(), workouts: r.workouts, sets: r.sets, saved: ok }; save('settings');
+      st.textContent = `Imported ${fmtN(r.workouts)} workouts and ${fmtN(r.sets)} sets. Skipped ${fmtN(r.skipped)} HIIT sets.${r.created ? ' ' + r.created + ' new exercise names were added.' : ''} ` + (ok ? 'Saved on this phone.' : 'WARNING: this browser did not save it. Open GymHop from its Home Screen icon or Safari link and import again.');
+      render();
+    } catch (e) { st.textContent = 'Import failed: ' + (e && e.message ? e.message : e); }
   }
   if (t.id === 'restore-file' && t.files[0]) {
     try { const o = JSON.parse(await t.files[0].text()); ['gyms', 'exercises', 'workouts', 'routines', 'settings'].forEach((k) => { if (o[k]) { S[k] = o[k]; save(k); } }); buildIndex(); closeLayer(); render(); toast('Backup restored'); }
