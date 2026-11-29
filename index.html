@@ -19,12 +19,12 @@
    TYPE: Inter, tabular numbers. LAYOUT: phone-first single column, bottom tab bar. */
 :root{--bg:#0B1117;--s1:#121A22;--s2:#18222C;--line:#233040;--line2:#2C3B4B;--ink:#F2F3F5;--mute:#8B98A8;--acc:#2DD4BF;--acc2:#5EEAD4;--accInk:#042F2A;--blue:#8DBBFF;--red:#DC2626;--amber:#FBBF24;color-scheme:dark}
 *{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
-html,body{margin:0;height:100%;-webkit-text-size-adjust:100%;overscroll-behavior:none;background:var(--bg);color:var(--ink);font:16px/1.45 Inter,system-ui,-apple-system,sans-serif;overflow:hidden}
+html,body{margin:0;height:var(--app-h,100lvh);-webkit-text-size-adjust:100%;overscroll-behavior:none;background:var(--bg);color:var(--ink);font:16px/1.45 Inter,system-ui,-apple-system,sans-serif;overflow:hidden}
 button,input,select{font:inherit;color:inherit}
 button{cursor:pointer;border:none;background:none;padding:0;touch-action:manipulation;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 .num{font-variant-numeric:tabular-nums}
-#app{position:fixed;inset:0;display:flex;flex-direction:column;max-width:560px;margin:0 auto}
+#app{position:relative;height:var(--app-h,100lvh);display:flex;flex-direction:column;max-width:560px;margin:0 auto}
 #view{flex:1;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding:calc(env(safe-area-inset-top) + 16px) 16px 24px}
 nav.tabs{display:flex;border-top:1px solid var(--s2);background:var(--bg);padding:6px 6px calc(env(safe-area-inset-bottom) + 6px)}
 nav.tabs button{flex:1;height:52px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:11px;font-weight:600;color:var(--mute)}
@@ -95,7 +95,7 @@ select.inline{height:30px;border-radius:8px;border:1px solid var(--line);backgro
 .ck{width:22px;height:22px;border-radius:11px;border:2px solid var(--line2);flex-shrink:0;display:flex;align-items:center;justify-content:center}
 .ck.on{background:var(--acc);border-color:var(--acc);color:var(--accInk)}
 /* sheets, toast */
-.scrim{position:fixed;inset:0;z-index:20;background:rgba(0,0,0,.62);display:flex;flex-direction:column;justify-content:flex-end}
+.scrim{position:fixed;top:0;left:0;right:0;height:var(--app-h,100lvh);z-index:20;background:rgba(0,0,0,.62);display:flex;flex-direction:column;justify-content:flex-end}
 .sheet{overscroll-behavior:contain;max-width:560px;width:100%;margin:0 auto;max-height:92vh;overflow-y:auto;background:var(--s1);border-radius:24px 24px 0 0;border-top:1px solid var(--line);padding:12px 18px calc(env(safe-area-inset-bottom) + 24px);display:flex;flex-direction:column;gap:12px}
 .sheet.full{height:96vh}
 .grab{align-self:center;width:40px;height:5px;border-radius:3px;background:var(--line2);flex-shrink:0}
@@ -115,6 +115,21 @@ select.inline{height:30px;border-radius:8px;border:1px solid var(--line);backgro
 </style>
 </head>
 <body>
+<script>
+(function () {
+  function setH() {
+    var sa = window.navigator.standalone === true || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
+    var h = sa ? Math.max(window.innerHeight, window.screen.height) : window.innerHeight;
+    document.documentElement.style.setProperty('--app-h', h + 'px');
+  }
+  setH();
+  window.addEventListener('resize', setH);
+  window.addEventListener('orientationchange', function () { setTimeout(setH, 300); });
+  window.addEventListener('pageshow', setH);
+  document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') setTimeout(setH, 50); });
+  document.addEventListener('focusout', function () { setTimeout(function () { window.scrollTo(0, 0); setH(); }, 60); });
+})();
+</script>
 <div id="app">
   <main id="view" aria-live="polite"></main>
   <div id="rest"></div>
