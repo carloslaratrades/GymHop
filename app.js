@@ -69,11 +69,15 @@ function seedExercises() {
   return SEED.ex.map(([name, primary, secondary, equip, scope]) => ({ id: uid(), name, primary, secondary, equip, scope, rest: null }));
 }
 function buildIndex() {
-  S.idx = new Map();
+  S.idx = new Map(); S.cnt = new Map(); S.sess = new Map();
   S.workouts.sort((a, b) => b.start - a.start);
-  S.workouts.forEach((w, wi) => w.ex.forEach((en) => { if (!S.idx.has(en.e)) S.idx.set(en.e, []); S.idx.get(en.e).push(wi); }));
+  S.workouts.forEach((w, wi) => w.ex.forEach((en) => {
+    if (!S.idx.has(en.e)) S.idx.set(en.e, []);
+    const l = S.idx.get(en.e); if (l[l.length - 1] !== wi) l.push(wi);
+    S.cnt.set(en.e, (S.cnt.get(en.e) || 0) + en.s.length);
+  }));
 }
-const setsCount = (exId) => (S.idx.get(exId) || []).reduce((t, wi) => t + S.workouts[wi].ex.filter((en) => en.e === exId).reduce((u, en) => u + en.s.length, 0), 0);
+const setsCount = (exId) => S.cnt.get(exId) || 0;
 const lastUsed = (exId) => { const l = S.idx.get(exId); return l && l.length ? S.workouts[l[0]].start : 0; };
 function previousSets(exId, gymId) {
   const ex = exById(exId); const list = S.idx.get(exId) || [];
@@ -116,6 +120,8 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 // ---------- rest timer ----------
 let audioCtx = null;
 function beep() {
+  try { if (navigator.audioSession) navigator.audioSession.type = 'transient'; } catch (e) { /* */ }
+  try { document.body.animate([{ background: '#2DD4BF' }, { background: '#0B1117' }], { duration: 700, iterations: 2 }); } catch (e) { /* */ }
   try {
     audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
     [0, 0.25, 0.5].forEach((t) => { const o = audioCtx.createOscillator(); const g = audioCtx.createGain(); o.frequency.value = 880; g.gain.value = 0.15; o.connect(g); g.connect(audioCtx.destination); o.start(audioCtx.currentTime + t); o.stop(audioCtx.currentTime + t + 0.15); });
@@ -185,8 +191,8 @@ function viewWorkout() {
       const ptxt = p ? (p[0] != null ? toDisp(p[0], u) + ' × ' + p[1] : p[1] + ' reps') : '—';
       return `<div class="sw setsw" data-w="80"><div class="acts"><button class="d" data-a="set-del" data-v="${ei}:${si}">Delete</button></div><div class="fg grid setrow ${st.d ? 'done' : ''}"><button class="setn" data-a="set-menu" data-v="${ei}:${si}" aria-label="Set ${si + 1} options">${si + 1}</button>
       <button class="prev" data-a="use-prev" data-v="${ei}:${si}" ${p ? '' : 'disabled'}>${esc(ptxt)}</button>
-      <input inputmode="decimal" aria-label="Weight in ${u}" data-f="w" data-v="${ei}:${si}" value="${esc(st.w == null ? '' : toDisp(st.w, u))}" placeholder="${p && p[0] != null ? esc(toDisp(p[0], u)) : ''}">
-      <input inputmode="numeric" aria-label="Reps" data-f="r" data-v="${ei}:${si}" value="${esc(st.r ?? '')}" placeholder="${p ? esc(p[1]) : ''}">
+      <input inputmode="decimal" enterkeyhint="next" aria-label="Weight in ${u}" data-f="w" data-v="${ei}:${si}" value="${esc(st.w == null ? '' : toDisp(st.w, u))}" placeholder="${p && p[0] != null ? esc(toDisp(p[0], u)) : ''}">
+      <input inputmode="numeric" enterkeyhint="done" aria-label="Reps" data-f="r" data-v="${ei}:${si}" value="${esc(st.r ?? '')}" placeholder="${p ? esc(p[1]) : ''}">
       <button class="chk" data-a="toggle-set" data-v="${ei}:${si}" aria-label="Complete set ${si + 1}" aria-pressed="${st.d ? 'true' : 'false'}">${svg('check', 16, 3)}</button></div></div>`;
     }).join('');
     return `<section class="ex"><div class="row" style="align-items:flex-start"><div style="flex:1;display:flex;flex-direction:column;gap:6px"><h2 style="font-size:16px">${esc(ex.name)}</h2>
@@ -201,8 +207,8 @@ function viewWorkout() {
   <button class="btn sm pri" data-a="finish">Finish</button></div>
   <button class="tag plain" style="margin-top:8px;height:30px;display:inline-flex;align-items:center;gap:6px" data-a="pick-gym">${svg('pin', 14)}${esc(g.name)}</button></div>
   <div class="stack">${cards || '<div class="empty">Add your first exercise.</div>'}
-  <button class="btn ghost" data-a="add-ex">${svg('plus', 18)} Add exercise</button>
-  <button class="btn danger" data-a="cancel-workout" style="margin-top:12px">Cancel workout</button></div>`;
+  <button class="btn danger" data-a="cancel-workout" style="margin-top:12px">Cancel workout</button></div>
+  <div class="thumbbar"><button class="btn sec" style="flex:1" data-a="add-ex">${svg('plus', 18)} Add exercise</button><button class="btn pri" style="flex:1" data-a="finish">Finish</button></div>`;
 }
 
 function workoutSummary(w) {
@@ -335,11 +341,13 @@ function muscleFilter() {
 S.prog = { ex: null, range: '3m', metric: 'e1rm' };
 const e1rm = (kg, r) => (kg || 0) * (r <= 1 ? 1 : 1 + r / 30);
 function sessionsFor(exId) {
-  return (S.idx.get(exId) || []).map((wi) => {
+  if (S.sess.has(exId)) return S.sess.get(exId);
+  const res = (S.idx.get(exId) || []).map((wi) => {
     const w = S.workouts[wi]; let best = 0, bestSet = null, vol = 0, top = 0;
     w.ex.filter((x) => x.e === exId).forEach((x) => x.s.forEach(([kg, r]) => { const v = e1rm(kg, r); if (v > best) { best = v; bestSet = [kg, r]; } vol += (kg || 0) * r; if ((kg || 0) > top) top = kg; }));
     return { t: w.start, best, bestSet, vol, top, gym: w.gym };
   }).filter((s) => s.best > 0).sort((a, b) => a.t - b.t);
+  S.sess.set(exId, res); return res;
 }
 function prList() {
   const out = [];
@@ -443,7 +451,8 @@ function addExerciseToWorkout(exId) {
   S.active.ex.push({ e: exId, s: Array.from({ length: n }, () => ({ w: null, r: null, d: false })) });
   touch();
 }
-function touch() { S.active.lastTouch = Date.now(); save('active'); }
+let touchTimer = null;
+function touch(now) { S.active.lastTouch = Date.now(); clearTimeout(touchTimer); if (now === false) { touchTimer = setTimeout(() => save('active'), 400); } else save('active'); }
 function finishWorkout(saveRoutine) {
   const w = S.active;
   const ex = w.ex.map((en) => ({ e: en.e, s: en.s.filter((s) => s.d).map((s) => [s.w == null ? null : Math.round(s.w * 1000) / 1000, Number(s.r) || 0]) })).filter((en) => en.s.length);
@@ -737,8 +746,8 @@ document.addEventListener('input', (ev) => {
   if (t.id === 'mergeq') { const pos = t.selectionStart; askMerge(S.pending, t.value); const n = $('#mergeq'); n.focus(); n.setSelectionRange(pos, pos); return; }
   if (!t.dataset.f || !S.active) return;
   const w = S.active;
-  if (t.dataset.f === 'wname') { w.name = t.value; touch(); return; }
-  if (t.dataset.f === 'w' || t.dataset.f === 'r') { const [ei, si] = pair(t.dataset.v); const st = w.ex[ei].s[si]; if (t.dataset.f === 'w') st.w = t.value === '' ? null : toKg(t.value, exUnit(w.ex[ei].e, w.gym)); else st.r = t.value === '' ? null : parseInt(t.value, 10); touch(); }
+  if (t.dataset.f === 'wname') { w.name = t.value; touch(false); return; }
+  if (t.dataset.f === 'w' || t.dataset.f === 'r') { const [ei, si] = pair(t.dataset.v); const st = w.ex[ei].s[si]; if (t.dataset.f === 'w') st.w = t.value === '' ? null : toKg(t.value, exUnit(w.ex[ei].e, w.gym)); else st.r = t.value === '' ? null : parseInt(t.value, 10); touch(false); }
 });
 document.addEventListener('change', async (ev) => {
   const t = ev.target;
@@ -762,6 +771,13 @@ document.addEventListener('change', async (ev) => {
     catch (e) { toast('That file is not a GymHop backup'); }
   }
 });
+
+document.addEventListener('keydown', (ev) => {
+  const t = ev.target; if (ev.key !== 'Enter' || !t.dataset || !t.dataset.f) return;
+  if (t.dataset.f === 'w') { ev.preventDefault(); const r = t.parentElement.querySelector('input[data-f=r]'); r && r.focus(); }
+  else if (t.dataset.f === 'r') { ev.preventDefault(); t.blur(); const c = t.parentElement.querySelector('[data-a=toggle-set]'); if (c && c.getAttribute('aria-pressed') !== 'true') c.click(); }
+});
+document.addEventListener('focusin', (ev) => { const t = ev.target; if (t.dataset && (t.dataset.f === 'w' || t.dataset.f === 'r')) setTimeout(() => { try { t.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (e) { /* */ } }, 300); });
 
 // swipe-to-reveal on exercise rows (touch and mouse)
 let sw = null;
