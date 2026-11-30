@@ -111,6 +111,14 @@ select.inline{height:30px;border-radius:8px;border:1px solid var(--line);backgro
 .set-table{width:100%;border-collapse:collapse;font-size:14px}
 .set-table td{padding:4px 0;border-bottom:1px solid var(--s2)}
 .set-table td:last-child{text-align:right;color:var(--mute)}
+/* portrait lock: when a phone turns sideways, counter-rotate so GymHop stays upright */
+.rot90 #app,.rot270 #app{position:absolute;top:0;left:0;margin:0;max-width:none;width:var(--vh);height:var(--vw);transform-origin:0 0}
+.rot90 #app{transform:translateY(var(--vh)) rotate(-90deg)}
+.rot270 #app{transform:translateX(var(--vw)) rotate(90deg)}
+.rot90 .scrim,.rot270 .scrim{position:absolute;height:auto;inset:0}
+.rot90 #view,.rot270 #view{padding-top:calc(max(env(safe-area-inset-left),env(safe-area-inset-right)) + 16px)}
+.rot90 nav.tabs,.rot270 nav.tabs{padding-bottom:calc(env(safe-area-inset-bottom) + 6px)}
+.rot90 .toast,.rot270 .toast{position:absolute}
 @media (prefers-reduced-motion:reduce){.sw .fg{transition:none}}
 </style>
 </head>
@@ -119,23 +127,34 @@ select.inline{height:30px;border-radius:8px;border:1px solid var(--line);backgro
 (function () {
   function setH() {
     var sa = window.navigator.standalone === true || (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
-    var h = sa ? Math.max(window.innerHeight, window.screen.height) : window.innerHeight;
-    document.documentElement.style.setProperty('--app-h', h + 'px');
+    var W = window.innerWidth, H = window.innerHeight, root = document.documentElement;
+    var ang = (screen.orientation && typeof screen.orientation.angle === 'number') ? screen.orientation.angle : (window.orientation || 0);
+    var phoneLandscape = W > H && Math.min(W, H) < 600;
+    root.classList.remove('rot90', 'rot270');
+    if (phoneLandscape) {
+      root.classList.add(ang === 270 || ang === -90 ? 'rot270' : 'rot90');
+      root.style.setProperty('--vw', W + 'px'); root.style.setProperty('--vh', H + 'px');
+      root.style.setProperty('--app-h', H + 'px');
+    } else {
+      var h = sa ? Math.max(H, window.screen.height > window.screen.width ? window.screen.height : window.screen.width) : H;
+      root.style.setProperty('--app-h', h + 'px');
+    }
   }
   setH();
   window.addEventListener('resize', setH);
   window.addEventListener('orientationchange', function () { setTimeout(setH, 300); });
+  if (screen.orientation && screen.orientation.addEventListener) screen.orientation.addEventListener('change', function () { setTimeout(setH, 50); });
   window.addEventListener('pageshow', setH);
   document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') setTimeout(setH, 50); });
-  document.addEventListener('focusout', function () { setTimeout(function () { window.scrollTo(0, 0); setH(); }, 60); });
+  document.addEventListener('focusout', function () { setTimeout(function () { if (window.scrollY) window.scrollTo(0, 0); }, 60); });
 })();
 </script>
 <div id="app">
   <main id="view" aria-live="polite"></main>
   <div id="rest"></div>
   <nav class="tabs" id="tabs" aria-label="Main"></nav>
+  <div id="layer"></div>
 </div>
-<div id="layer"></div>
 <script src="data.js"></script>
 <script src="app.js"></script>
 </body>
