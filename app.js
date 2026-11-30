@@ -99,6 +99,7 @@ async function load() {
   S.routines = (await DB.get('routines')) || [];
   S.active = (await DB.get('active')) || null;
   S.body = (await DB.get('body')) || [];
+  S.rest = S.active && S.active.rest && S.active.rest.end > Date.now() - 20000 ? S.active.rest : null;
   buildIndex();
   if (!(await DB.get('exercises'))) { save('exercises'); save('gyms'); save('settings'); }
   render();
@@ -151,14 +152,44 @@ function startRest(sec, label) {
   if (!sec) return;
   try { ctx(); } catch (e) { /* */ }
   S.rest = { end: Date.now() + sec * 1000, total: sec, label, beeped: false };
+  persistRest(); schedulePush();
   tickRest();
+}
+// ---------- background rest alerts (Web Push via the GymHop alert server) ----------
+const pushUrl = () => (S.settings.pushUrl || '').trim().replace(/\/+$/, '');
+const pushOn = () => !!(pushUrl() && S.settings.pushSub);
+function pushCall(path, body) {
+  if (!pushOn()) return;
+  try { fetch(pushUrl() + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), keepalive: true }).catch(() => {}); } catch (e) { /* offline */ }
+}
+function schedulePush() { if (S.rest) pushCall('/schedule', { sub: S.settings.pushSub, at: S.rest.end, title: 'Rest is over' }); }
+function cancelPush() { if (S.settings.pushSub) pushCall('/cancel', { endpoint: S.settings.pushSub.endpoint }); }
+function persistRest() { if (S.active) { S.active.rest = S.rest; save('active'); } }
+const b64uToBytes = (s) => { const p = '='.repeat((4 - (s.length % 4)) % 4); const b = atob((s + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(b, (c) => c.charCodeAt(0)); };
+async function enablePush() {
+  const st = $('#push-status'); const say = (t) => { if (st) st.textContent = t; };
+  try {
+    if (!('Notification' in window) || !('serviceWorker' in navigator) || !('PushManager' in window)) { say('Notifications only work in GymHop opened from its Home Screen icon.'); return; }
+    const perm = await Notification.requestPermission();
+    if (perm !== 'granted') { say('Notifications are not allowed. Turn them on in iPhone Settings → Notifications → GymHop.'); return; }
+    const url = pushUrl(); if (!url) { say('Enter the alert server address first.'); return; }
+    say('Connecting…');
+    const reg = await navigator.serviceWorker.ready;
+    const { publicKey } = await (await fetch(url + '/vapid')).json();
+    let sub = await reg.pushManager.getSubscription();
+    if (sub) { try { await sub.unsubscribe(); } catch (e) { /* */ } }
+    sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64uToBytes(publicKey) });
+    S.settings.pushSub = sub.toJSON(); save('settings');
+    say('Background alerts are on. Try "Send test alert".');
+    openSettings();
+  } catch (e) { say('Could not turn on alerts: ' + (e && e.message ? e.message : e)); }
 }
 function tickRest() {
   const el = $('#rest');
   if (!S.rest || !S.active) { if (el.firstChild) el.innerHTML = ''; return; }
   const left = (S.rest.end - Date.now()) / 1000;
-  if (left <= 0 && !S.rest.beeped) { S.rest.beeped = true; beep(); }
-  if (left < -20) { S.rest = null; el.innerHTML = ''; return; }
+  if (left <= 0 && !S.rest.beeped) { S.rest.beeped = true; persistRest(); if (document.visibilityState === 'visible') beep(); }
+  if (left < -20) { S.rest = null; persistRest(); el.innerHTML = ''; return; }
   if (!el.querySelector('.restbar')) {
     el.innerHTML = `<div class="restbar"><div class="row"><div style="flex:1;min-width:0"><div class="sub ell" id="rest-l"></div><div class="num" id="rest-t" style="font-size:28px;font-weight:800"></div></div>
     <button class="btn sm sec" data-a="rest-adj" data-v="-15">−15</button><button class="btn sm sec" data-a="rest-adj" data-v="15">+15</button><button class="btn sm pri" data-a="rest-skip">Skip</button></div>
@@ -487,7 +518,7 @@ function finishWorkout(saveRoutine) {
     buildIndex(); save('workouts');
   }
   if (saveRoutine) { S.routines.push({ id: uid(), name: w.name, ex: w.ex.map((en) => ({ e: en.e, n: en.s.length })) }); save('routines'); }
-  S.active = null; S.rest = null; save('active'); S.tab = 'home'; closeLayer(); render();
+  cancelPush(); S.active = null; S.rest = null; save('active'); S.tab = 'home'; closeLayer(); render();
   toast(ex.length ? 'Workout saved' : 'Nothing completed, so nothing was saved');
 }
 function mergeExercises(fromIds, toId) {
@@ -591,6 +622,11 @@ function openSettings() {
   <div class="field">Rest timer sound<div class="seg">${[['bell', 'Ring bell'], ['single', 'Single bell'], ['beep', 'Beep'], ['off', 'Off']].map(([k, l]) => `<button data-a="s-sound" data-v="${k}" aria-pressed="${(st.sound || 'bell') === k}">${l}</button>`).join('')}</div></div>
   <label class="field">Volume <input id="s-vol" type="range" min="20" max="100" step="5" value="${st.volume ?? 100}" style="height:44px;accent-color:#2DD4BF"></label>
   <button class="btn sec" data-a="s-test">Test sound</button>
+  <div class="sect">Background rest alerts</div>
+  <div class="card stack" style="gap:8px"><div class="sub">Get a notification when rest is over, even in another app or with the phone locked. Works from the Home Screen icon only.</div>
+  <label class="field">Alert server address<input id="s-push" type="url" inputmode="url" autocapitalize="off" spellcheck="false" placeholder="https://gymhop-push.yourname.workers.dev" value="${esc(st.pushUrl || '')}"></label>
+  <div class="row"><button class="btn pri" style="flex:1" data-a="push-on">${st.pushSub ? 'Reconnect alerts' : 'Turn on alerts'}</button>${st.pushSub ? '<button class="btn sec" style="flex:1" data-a="push-test">Send test alert</button>' : ''}</div>
+  <div class="sub" id="push-status">${st.pushSub ? 'Alerts are on for this phone.' : 'Alerts are off.'}</div></div>
   <div class="sect">Your data</div>
   <div class="card stack" style="gap:8px"><div style="font-weight:700">Import from Strong</div><div class="sub">Pick the CSV you exported from Strong. Exercise names are cleaned up and matched to your gyms. Importing again replaces the earlier import.</div>
   <div class="field">Weights in the file are in<div class="seg"><button data-a="imp-unit" data-v="lb" aria-pressed="${(S.impUnit || 'lb') === 'lb'}">lb</button><button data-a="imp-unit" data-v="kg" aria-pressed="${S.impUnit === 'kg'}">kg</button></div></div>
@@ -730,8 +766,8 @@ document.addEventListener('click', async (ev) => {
     case 'bw-unit': S.settings.bodyUnit = v; save('settings'); render(); break;
     case 'bw-add': { const val = toKg($('#bw').value, S.settings.bodyUnit || 'lb'); if (val == null) break; S.body.push({ t: Date.now(), kg: val }); save('body'); render(); break; }
     case 'bw-del': S.body = S.body.filter((b) => String(b.t) !== v); save('body'); render(); break;
-    case 'rest-adj': if (S.rest) { S.rest.end += +v * 1000; S.rest.total = Math.max(S.rest.total + +v, 1); S.rest.beeped = false; tickRest(); } break;
-    case 'rest-skip': S.rest = null; tickRest(); break;
+    case 'rest-adj': if (S.rest) { S.rest.end += +v * 1000; S.rest.total = Math.max(S.rest.total + +v, 1); S.rest.beeped = S.rest.end <= Date.now(); persistRest(); if (S.rest.end > Date.now()) schedulePush(); else cancelPush(); tickRest(); } break;
+    case 'rest-skip': S.rest = null; persistRest(); cancelPush(); tickRest(); break;
     case 'finish': {
       const done = S.active.ex.reduce((t, en) => t + en.s.filter((s) => s.d).length, 0);
       S.layer = 'finish'; openLayer(`<h2>Finish workout?</h2><p class="sub" style="margin:0;font-size:14px">${done} completed set${done === 1 ? '' : 's'} will be saved. Unchecked sets are dropped.</p>
@@ -740,7 +776,7 @@ document.addEventListener('click', async (ev) => {
     }
     case 'finish-ok': finishWorkout($('#as-routine') && $('#as-routine').checked); break;
     case 'cancel-workout': S.layer = 'cancel'; openLayer(`<h2>Cancel this workout?</h2><p class="sub" style="margin:0">Nothing from it will be saved.</p><button class="btn danger" data-a="cancel-ok">Cancel workout</button><button class="btn sm ghost" data-a="close">Keep training</button>`); break;
-    case 'cancel-ok': S.active = null; S.rest = null; save('active'); S.tab = 'home'; closeLayer(); render(); break;
+    case 'cancel-ok': cancelPush(); S.active = null; S.rest = null; save('active'); S.tab = 'home'; closeLayer(); render(); break;
     case 'more-history': S.histLimit = (S.histLimit || 60) + 120; render(); break;
     case 'open-workout': {
       const wo = S.workouts.find((x) => x.id === v); const g = gym(wo.gym); S.layer = 'wo';
@@ -760,6 +796,8 @@ document.addEventListener('click', async (ev) => {
       if (v) Object.assign(gym(v), data); else S.gyms.push({ id: uid(), ...data });
       save('gyms'); openSettings(); render(); break;
     }
+    case 'push-on': S.settings.pushUrl = ($('#s-push') || {}).value || S.settings.pushUrl; save('settings'); enablePush(); break;
+    case 'push-test': pushCall('/schedule', { sub: S.settings.pushSub, at: Date.now() + 5000, title: 'Test alert' }); $('#push-status').textContent = 'Test sent. Switch to another app; the alert arrives in about 5 seconds.'; break;
     case 's-sound': S.settings.sound = v; save('settings'); openSettings(); playSound(v); break;
     case 's-test': playSound(); break;
     case 's-wake': S.settings.wake = v; save('settings'); openSettings(); updateWake(); break;
@@ -794,6 +832,7 @@ document.addEventListener('change', async (ev) => {
   const t = ev.target;
   if (t.dataset.f === 'rest') { const ex = exById(S.active.ex[+t.dataset.v].e); ex.rest = t.value === '' ? null : +t.value; save('exercises'); return; }
   if (t.id === 'prog-ex') { S.prog.ex = t.value; render(); return; }
+  if (t.id === 's-push') { S.settings.pushUrl = t.value.trim(); save('settings'); return; }
   if (t.id === 's-vol') { S.settings.volume = +t.value; save('settings'); playSound(); return; }
   if (t.id === 's-rest') { S.settings.rest = +t.value; save('settings'); return; }
   if (t.id === 'imp-file' && t.files[0]) {
