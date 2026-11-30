@@ -622,11 +622,6 @@ function openSettings() {
   <div class="field">Rest timer sound<div class="seg">${[['bell', 'Ring bell'], ['single', 'Single bell'], ['beep', 'Beep'], ['off', 'Off']].map(([k, l]) => `<button data-a="s-sound" data-v="${k}" aria-pressed="${(st.sound || 'bell') === k}">${l}</button>`).join('')}</div></div>
   <label class="field">Volume <input id="s-vol" type="range" min="20" max="100" step="5" value="${st.volume ?? 100}" style="height:44px;accent-color:#2DD4BF"></label>
   <button class="btn sec" data-a="s-test">Test sound</button>
-  <div class="sect">Background rest alerts</div>
-  <div class="card stack" style="gap:8px"><div class="sub">Get a notification when rest is over, even in another app or with the phone locked. Works from the Home Screen icon only.</div>
-  <label class="field">Alert server address<input id="s-push" type="url" inputmode="url" autocapitalize="off" spellcheck="false" placeholder="https://gymhop-push.yourname.workers.dev" value="${esc(st.pushUrl || '')}"></label>
-  <div class="row"><button class="btn pri" style="flex:1" data-a="push-on">${st.pushSub ? 'Reconnect alerts' : 'Turn on alerts'}</button>${st.pushSub ? '<button class="btn sec" style="flex:1" data-a="push-test">Send test alert</button>' : ''}</div>
-  <div class="sub" id="push-status">${st.pushSub ? 'Alerts are on for this phone.' : 'Alerts are off.'}</div></div>
   <div class="sect">Your data</div>
   <div class="card stack" style="gap:8px"><div style="font-weight:700">Import from Strong</div><div class="sub">Pick the CSV you exported from Strong. Exercise names are cleaned up and matched to your gyms. Importing again replaces the earlier import.</div>
   <div class="field">Weights in the file are in<div class="seg"><button data-a="imp-unit" data-v="lb" aria-pressed="${(S.impUnit || 'lb') === 'lb'}">lb</button><button data-a="imp-unit" data-v="kg" aria-pressed="${S.impUnit === 'kg'}">kg</button></div></div>
