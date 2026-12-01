@@ -69,7 +69,10 @@ h2{margin:0;font-size:18px;font-weight:700}
 .chk{width:44px;height:38px;border-radius:9px;background:var(--line);color:var(--mute);display:flex;align-items:center;justify-content:center}
 .done .chk{background:var(--acc);color:var(--accInk)}
 .setn{font-size:14px;font-weight:700;text-align:center;height:38px;border-radius:9px}
-.thumbbar{position:sticky;bottom:-24px;z-index:2;display:flex;gap:10px;margin:14px -16px -24px;padding:10px 16px 14px;background:linear-gradient(transparent,var(--bg) 30%)}
+.thumbbar{display:flex;gap:10px;margin-top:14px}
+#rest{position:absolute;left:0;right:0;bottom:calc(env(safe-area-inset-bottom) + 64px);z-index:5;pointer-events:none}
+#rest .restbar{pointer-events:auto;box-shadow:0 -8px 24px rgba(0,0,0,.45)}
+#view.pad-rest{padding-bottom:150px}
 @media (min-width:420px){.grid{grid-template-columns:32px minmax(0,1fr) 88px 70px 50px}.setrow input,.chk,.setn,.prev{height:44px}.setrow input{font-size:18px}}
 .restbar{margin:0 12px 8px;padding:12px 14px;border-radius:18px;background:var(--s2);border:1px solid var(--line2)}
 .restbar.over{border-color:var(--acc);box-shadow:0 0 0 2px rgba(45,212,191,.35)}

@@ -209,7 +209,10 @@ function render() {
   const tab = S.tab;
   $('#tabs').innerHTML = TABS.map(([k, l, i]) => `<button data-a="tab" data-v="${k}" ${(tab === k || (tab === 'workout' && k === 'home')) ? 'aria-current="page"' : ''}>${svg(i, 22)}${l}</button>`).join('');
   const v = $('#view');
+  const keep = S.lastTab === tab ? v.scrollTop : 0; S.lastTab = tab;
+  v.classList.toggle('pad-rest', !!S.active);
   v.innerHTML = tab === 'home' ? viewHome() : tab === 'workout' ? viewWorkout() : tab === 'history' ? viewHistory() : tab === 'progress' ? viewProgress() : tab === 'exercises' ? viewExercises() : '';
+  v.scrollTop = keep;
   tickRest(); updateWake(); if (tab === 'progress') drawChart();
 }
 
@@ -691,12 +694,13 @@ function importStrong(text, fileUnit) {
 const pair = (v) => v.split(':').map(Number);
 document.addEventListener('click', async (ev) => {
   const t = ev.target.closest('[data-a]'); if (!t) return;
+  const fe = document.activeElement; if (fe && fe.tagName === 'INPUT' && fe.dataset && (fe.dataset.f === 'w' || fe.dataset.f === 'r') && t !== fe) fe.blur();
   if (t.dataset.a === 'scrim' && ev.target !== t) return;
   if (S.swipeJust) { S.swipeJust = false; return; }
   const a = t.dataset.a, v = t.dataset.v;
   const w = S.active;
   switch (a) {
-    case 'tab': S.tab = v === 'home' && S.active && S.tab !== 'workout' ? 'workout' : v; S.cleanup = false; render(); $('#view').scrollTop = 0; break;
+    case 'tab': S.lastTab = null; S.tab = v === 'home' && S.active && S.tab !== 'workout' ? 'workout' : v; S.cleanup = false; render(); $('#view').scrollTop = 0; break;
     case 'scrim': case 'close': closeLayer(); render(); break;
     case 'start': newWorkout(); break;
     case 'start-routine': { if (S.active) { toast('Finish or cancel your current workout first'); break; } const r = S.routines.find((x) => x.id === v); newWorkout(r.name, r.ex.filter((x) => exById(x.e)).map((x) => ({ e: x.e, s: Array.from({ length: x.n || 3 }, () => ({ w: null, r: null, d: false })) }))); break; }
@@ -706,7 +710,7 @@ document.addEventListener('click', async (ev) => {
     case 'pick-gym': openGymPicker(); break;
     case 'set-gym': if (S.active) { S.active.gym = v; touch(); } S.settings.gym = v; save('settings'); closeLayer(); render(); break;
     case 'add-ex': S.cleanup = false; openPicker(); break;
-    case 'ex-add': addExerciseToWorkout(v); closeLayer(); render(); setTimeout(() => { $('#view').scrollTop = 1e6; }, 30); break;
+    case 'ex-add': { addExerciseToWorkout(v); closeLayer(); render(); const cards = document.querySelectorAll('#view .ex'); const card = cards[cards.length - 1]; const view = $('#view'); const head = $('.whead'); if (card) view.scrollTop = Math.max(0, card.offsetTop - (head ? head.offsetHeight : 0) - 12); break; }
     case 'ex-open': openExercise(v); break;
     case 'ex-edit': editExercise(v); break;
     case 'ex-create': editExercise(null, S.exQuery.trim()); break;
@@ -853,7 +857,6 @@ document.addEventListener('keydown', (ev) => {
   if (t.dataset.f === 'w') { ev.preventDefault(); const r = t.parentElement.querySelector('input[data-f=r]'); r && r.focus(); }
   else if (t.dataset.f === 'r') { ev.preventDefault(); t.blur(); const c = t.parentElement.querySelector('[data-a=toggle-set]'); if (c && c.getAttribute('aria-pressed') !== 'true') c.click(); }
 });
-document.addEventListener('focusin', (ev) => { const t = ev.target; if (t.dataset && (t.dataset.f === 'w' || t.dataset.f === 'r')) setTimeout(() => { try { const vv = window.visualViewport; const r = t.getBoundingClientRect(); if (vv && r.bottom > vv.height - 16) t.scrollIntoView({ block: 'center' }); } catch (e) { /* */ } }, 350); });
 
 // swipe-to-reveal on exercise rows (touch and mouse)
 let sw = null;
