@@ -103,6 +103,7 @@ async function load() {
   buildIndex();
   if (!(await DB.get('exercises'))) { save('exercises'); save('gyms'); save('settings'); }
   render();
+  setTimeout(checkForgotten, 400);
 }
 
 // ---------- wake lock ----------
@@ -512,11 +513,26 @@ function addExerciseToWorkout(exId) {
 }
 let touchTimer = null;
 function touch(now) { S.active.lastTouch = Date.now(); clearTimeout(touchTimer); if (now === false) { touchTimer = setTimeout(() => save('active'), 400); } else save('active'); }
-function finishWorkout(saveRoutine) {
+const clock = (t) => new Date(t).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+const dayClock = (t) => { const d = new Date(t), n = new Date(); const same = d.toDateString() === n.toDateString(); const y = new Date(n - 864e5).toDateString() === d.toDateString(); return (same ? 'today' : y ? 'yesterday' : MONTHS[d.getMonth()] + ' ' + d.getDate()) + ' at ' + clock(t); };
+function lastSetTime(w) { return w.lastSet || w.lastTouch || w.start; }
+function checkForgotten() {
+  const w = S.active; if (!w || S.layer) return;
+  const last = lastSetTime(w); if (Date.now() - last < 90 * 60e3) return;
+  const done = w.ex.reduce((t, en) => t + en.s.filter((x) => x.d).length, 0);
+  const endAt = Math.max(w.start + 60e3, last + 5 * 60e3);
+  S.layer = 'forgot';
+  openLayer(`<h2>Forgot to finish?</h2><p class="sub" style="margin:0;font-size:15px">“${esc(w.name)}” started ${dayClock(w.start)} and is still open.${done ? ` Your last set was ${dayClock(last)}.` : ' No sets were checked off.'}</p>
+  ${done ? `<button class="btn pri" data-a="forgot-finish" data-v="${endAt}">Finish it at ${clock(endAt)} · ${fmtDur((endAt - w.start) / 60000)}</button>` : ''}
+  <button class="btn sec" data-a="forgot-resume">I'm still training</button>
+  <button class="btn danger" data-a="cancel-ok">Discard workout</button>`);
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') setTimeout(checkForgotten, 300); });
+function finishWorkout(saveRoutine, endAt) {
   const w = S.active;
   const ex = w.ex.map((en) => ({ e: en.e, s: en.s.filter((s) => s.d).map((s) => [s.w == null ? null : Math.round(s.w * 1000) / 1000, Number(s.r) || 0]) })).filter((en) => en.s.length);
   if (ex.length) {
-    const end = w.lastTouch && w.lastTouch > w.start ? Math.min(Date.now(), w.lastTouch + 5 * 60e3) : Date.now();
+    const end = endAt || (w.lastTouch && w.lastTouch > w.start ? Math.min(Date.now(), w.lastTouch + 5 * 60e3) : Date.now());
     S.workouts.push({ id: w.id, name: w.name, start: w.start, dur: (end - w.start) / 60000, gym: w.gym, ex });
     buildIndex(); save('workouts');
   }
@@ -741,7 +757,7 @@ document.addEventListener('click', async (ev) => {
       const [ei, si] = pair(v); const st = w.ex[ei].s[si];
       const prev = previousSets(w.ex[ei].e, w.gym); const p = prev && prev.sets[si];
       if (!st.d) { if (st.w == null && p && p[0] != null) st.w = p[0]; if ((st.r == null || st.r === '') && p) st.r = p[1]; }
-      st.d = !st.d; touch();
+      st.d = !st.d; if (st.d) w.lastSet = Date.now(); touch();
       if (st.d) { const ex = exById(w.ex[ei].e); startRest(ex && ex.rest != null ? ex.rest : S.settings.rest, ex ? ex.name : ''); }
       render(); break;
     }
@@ -778,6 +794,24 @@ document.addEventListener('click', async (ev) => {
       <label class="row" style="gap:10px;font-size:15px"><input type="checkbox" id="as-routine" style="width:22px;height:22px;accent-color:#2DD4BF"> Save as a routine</label>
       <button class="btn pri" data-a="finish-ok">Finish</button><button class="btn sm ghost" data-a="close">Keep training</button>`); break;
     }
+    case 'forgot-finish': finishWorkout(false, +v); break;
+    case 'forgot-resume': S.active.lastTouch = Date.now(); S.active.lastSet = Date.now(); save('active'); closeLayer(); S.tab = 'workout'; render(); break;
+    case 'wo-edit': {
+      const wo = S.workouts.find((x) => x.id === v); const d = new Date(wo.start); const pad = (n) => String(n).padStart(2, '0');
+      const local = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+      S.layer = 'wo-edit';
+      openLayer(`<h2>Edit workout</h2><label class="field">Name<input id="we-name" value="${esc(wo.name)}"></label>
+      <label class="field">Started<input id="we-start" type="datetime-local" value="${local}"></label>
+      <label class="field">Duration (minutes)<input id="we-dur" inputmode="numeric" value="${Math.round(wo.dur)}"></label>
+      <label class="field">Gym<select id="we-gym">${S.gyms.map((g) => `<option value="${g.id}" ${g.id === wo.gym ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select></label>
+      <button class="btn pri" data-a="wo-save" data-v="${wo.id}">Save</button><button class="btn sm ghost" data-a="open-workout" data-v="${wo.id}">Cancel</button>`); break;
+    }
+    case 'wo-save': {
+      const wo = S.workouts.find((x) => x.id === v); const st = new Date($('#we-start').value).getTime(); const dur = parseInt($('#we-dur').value, 10);
+      if ($('#we-name').value.trim()) wo.name = $('#we-name').value.trim();
+      if (!isNaN(st)) wo.start = st; if (!isNaN(dur) && dur > 0 && dur < 24 * 60) wo.dur = dur;
+      wo.gym = $('#we-gym').value; buildIndex(); save('workouts'); closeLayer(); render(); toast('Workout updated'); break;
+    }
     case 'finish-ok': finishWorkout($('#as-routine') && $('#as-routine').checked); break;
     case 'cancel-workout': S.layer = 'cancel'; openLayer(`<h2>Cancel this workout?</h2><p class="sub" style="margin:0">Nothing from it will be saved.</p><button class="btn danger" data-a="cancel-ok">Cancel workout</button><button class="btn sm ghost" data-a="close">Keep training</button>`); break;
     case 'cancel-ok': cancelPush(); S.active = null; S.rest = null; save('active'); S.tab = 'home'; closeLayer(); render(); break;
@@ -786,7 +820,7 @@ document.addEventListener('click', async (ev) => {
       const wo = S.workouts.find((x) => x.id === v); const g = gym(wo.gym); S.layer = 'wo';
       openLayer(`<div class="row" style="justify-content:space-between"><h2>${esc(wo.name)}</h2><button class="btn sm ghost" data-a="close">Close</button></div><div class="sub">${fmtDate(wo.start)} · ${esc(g.name)} · ${fmtDur(wo.dur)}</div>
       ${wo.ex.map((en) => { const uu = exUnit(en.e, wo.gym); return `<div class="card" style="padding:10px 14px"><div style="font-weight:700;margin-bottom:4px">${esc((exById(en.e) || {}).name || 'Deleted exercise')}</div><table class="set-table num">${en.s.map(([kg, r], i) => `<tr><td>${i + 1}</td><td>${kg != null ? esc(toDisp(kg, uu)) + ' ' + uu + ' × ' : ''}${r}</td><td>${kg ? '~' + Math.round(Number(toDisp(kg * (1 + r / 30), uu))) + ' e1RM' : ''}</td></tr>`).join('')}</table></div>`; }).join('')}
-      <button class="btn pri" data-a="repeat" data-v="${wo.id}">Repeat this workout</button><button class="btn sec" data-a="wo-routine" data-v="${wo.id}">Save as routine</button><button class="btn danger" data-a="wo-del" data-v="${wo.id}">Delete workout</button>`, true); break;
+      <button class="btn sec" data-a="wo-edit" data-v="${wo.id}">Edit name, date or duration</button><button class="btn pri" data-a="repeat" data-v="${wo.id}">Repeat this workout</button><button class="btn sec" data-a="wo-routine" data-v="${wo.id}">Save as routine</button><button class="btn danger" data-a="wo-del" data-v="${wo.id}">Delete workout</button>`, true); break;
     }
     case 'repeat': { if (S.active) { toast('Finish or cancel your current workout first'); break; } const wo = S.workouts.find((x) => x.id === v); closeLayer(); newWorkout(wo.name, wo.ex.filter((en) => exById(en.e)).map((en) => ({ e: en.e, s: en.s.map(() => ({ w: null, r: null, d: false })) }))); break; }
     case 'wo-routine': { const wo = S.workouts.find((x) => x.id === v); S.routines.push({ id: uid(), name: wo.name, ex: wo.ex.map((en) => ({ e: en.e, n: en.s.length })) }); save('routines'); closeLayer(); toast('Saved as a routine'); render(); break; }
