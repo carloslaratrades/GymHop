@@ -69,6 +69,10 @@ h2{margin:0;font-size:18px;font-weight:700}
 .chk{width:44px;height:38px;border-radius:9px;background:var(--line);color:var(--mute);display:flex;align-items:center;justify-content:center}
 .done .chk{background:var(--acc);color:var(--accInk)}
 .setn{font-size:14px;font-weight:700;text-align:center;height:38px;border-radius:9px}
+.kbar{position:fixed;left:0;right:0;top:0;z-index:40;display:flex;gap:8px;padding:8px 10px;background:#18222C;border-top:1px solid var(--line2)}
+.kbar[hidden]{display:none}
+.kbar button{flex:1;height:44px;border-radius:11px;font-size:15px;font-weight:700;background:var(--s1);border:1px solid var(--line);color:var(--ink)}
+.kbar button[data-k=next]{background:var(--acc);color:var(--accInk);border-color:var(--acc)}
 .thumbbar{display:flex;gap:10px;margin-top:14px}
 #rest{position:absolute;left:0;right:0;bottom:calc(env(safe-area-inset-bottom) + 64px);z-index:5;pointer-events:none}
 #rest .restbar{pointer-events:auto;box-shadow:0 -8px 24px rgba(0,0,0,.45)}

@@ -479,12 +479,12 @@ function drawChart() {
 
 // ---------- layer (sheets) ----------
 function openLayer(html, full) { $('#layer').innerHTML = `<div class="scrim" data-a="scrim"><div class="sheet ${full ? 'full' : ''}" role="dialog" aria-modal="true"><span class="grab"></span>${html}</div></div>`; }
-function closeLayer() { $('#layer').innerHTML = ''; S.layer = null; S.cleanup = false; S.sel = []; }
+function closeLayer() { $('#layer').innerHTML = ''; S.layer = null; S.cleanup = false; S.sel = []; S.replaceIdx = null; }
 function refreshLayer() { if (S.layer === 'picker') openPicker(true); }
 function openPicker(keep) {
   S.layer = 'picker'; if (!keep) { S.exQuery = ''; S.exFilter = 'all'; }
   const pos = keep && $('#exlist') ? $('.sheet').scrollTop : 0;
-  openLayer(`<div class="row" style="justify-content:space-between"><button class="btn sm ghost" data-a="close">Cancel</button><h2>Add exercise</h2><span style="width:70px"></span></div>${exerciseListBlock('add')}`, true);
+  openLayer(`<div class="row" style="justify-content:space-between"><button class="btn sm ghost" data-a="close">Cancel</button><h2>${S.replaceIdx != null ? 'Replace exercise' : 'Add exercise'}</h2><span style="width:70px"></span></div>${exerciseListBlock('add')}`, true);
   $('.sheet').scrollTop = pos;
   if (!keep) setTimeout(() => { const i = $('#exq'); i && i.focus(); }, 50);
 }
@@ -710,7 +710,11 @@ document.addEventListener('click', async (ev) => {
     case 'pick-gym': openGymPicker(); break;
     case 'set-gym': if (S.active) { S.active.gym = v; touch(); } S.settings.gym = v; save('settings'); closeLayer(); render(); break;
     case 'add-ex': S.cleanup = false; openPicker(); break;
-    case 'ex-add': { addExerciseToWorkout(v); closeLayer(); render(); const cards = document.querySelectorAll('#view .ex'); const card = cards[cards.length - 1]; const view = $('#view'); const head = $('.whead'); if (card) view.scrollTop = Math.max(0, card.offsetTop - (head ? head.offsetHeight : 0) - 12); break; }
+    case 'ex-add': if (S.replaceIdx != null && w && w.ex[S.replaceIdx]) {
+      const idx = S.replaceIdx; const n = Math.max(1, w.ex[idx].s.length); const old = (exById(w.ex[idx].e) || {}).name;
+      w.ex[idx] = { e: v, s: Array.from({ length: n }, () => ({ w: null, r: null, d: false })) }; touch(); closeLayer(); render();
+      toast(`Replaced ${old || 'exercise'} with ${exById(v).name}`); break;
+    } else { addExerciseToWorkout(v); closeLayer(); render(); const cards = document.querySelectorAll('#view .ex'); const card = cards[cards.length - 1]; const view = $('#view'); const head = $('.whead'); if (card) view.scrollTop = Math.max(0, card.offsetTop - (head ? head.offsetHeight : 0) - 12); break; }
     case 'ex-open': openExercise(v); break;
     case 'ex-edit': editExercise(v); break;
     case 'ex-create': editExercise(null, S.exQuery.trim()); break;
@@ -745,7 +749,8 @@ document.addEventListener('click', async (ev) => {
     case 'add-set': { const ei = +v; const s = w.ex[ei].s; const last = s[s.length - 1]; s.push({ w: last ? last.w : null, r: last ? last.r : null, d: false }); touch(); render(); break; }
     case 'set-menu': { const [ei, si] = pair(v); S.layer = 'set'; openLayer(`<h2>Set ${si + 1}</h2><button class="btn danger" data-a="set-del" data-v="${v}">Remove set</button><button class="btn sm ghost" data-a="close">Cancel</button>`); break; }
     case 'set-del': { const [ei, si] = pair(v); const snap = snapshot(); w.ex[ei].s.splice(si, 1); touch(); closeLayer(); render(); toast(`Set ${si + 1} deleted`, snap); break; }
-    case 'ex-menu': { const ei = +v; S.layer = 'exm'; openLayer(`<h2>${esc((exById(w.ex[ei].e) || {}).name)}</h2>${ei > 0 ? `<button class="btn sec" data-a="ex-move" data-v="${ei}:-1">Move up</button>` : ''}${ei < w.ex.length - 1 ? `<button class="btn sec" data-a="ex-move" data-v="${ei}:1">Move down</button>` : ''}<button class="btn danger" data-a="ex-remove" data-v="${ei}">Remove from workout</button><button class="btn sm ghost" data-a="close">Cancel</button>`); break; }
+    case 'ex-menu': { const ei = +v; S.layer = 'exm'; openLayer(`<h2>${esc((exById(w.ex[ei].e) || {}).name)}</h2>${ei > 0 ? `<button class="btn sec" data-a="ex-move" data-v="${ei}:-1">Move up</button>` : ''}${ei < w.ex.length - 1 ? `<button class="btn sec" data-a="ex-move" data-v="${ei}:1">Move down</button>` : ''}<button class="btn sec" data-a="ex-replace" data-v="${ei}">Replace exercise</button><button class="btn danger" data-a="ex-remove" data-v="${ei}">Remove from workout</button><button class="btn sm ghost" data-a="close">Cancel</button>`); break; }
+    case 'ex-replace': { const ei = +v; closeLayer(); S.replaceIdx = ei; openPicker(); break; }
     case 'ex-move': { const [ei, d] = pair(v); const x = w.ex.splice(ei, 1)[0]; w.ex.splice(ei + d, 0, x); touch(); closeLayer(); render(); break; }
     case 'ex-remove': w.ex.splice(+v, 1); touch(); closeLayer(); render(); break;
     case 'ex-unit': {
@@ -856,6 +861,38 @@ document.addEventListener('keydown', (ev) => {
   const t = ev.target; if (ev.key !== 'Enter' || !t.dataset || !t.dataset.f) return;
   if (t.dataset.f === 'w') { ev.preventDefault(); const r = t.parentElement.querySelector('input[data-f=r]'); r && r.focus(); }
   else if (t.dataset.f === 'r') { ev.preventDefault(); t.blur(); const c = t.parentElement.querySelector('[data-a=toggle-set]'); if (c && c.getAttribute('aria-pressed') !== 'true') c.click(); }
+});
+
+// ---------- number keypad bar: tap selects the old value; Next / Log set / Done ----------
+const kbar = document.createElement('div'); kbar.id = 'kbar'; kbar.className = 'kbar'; kbar.hidden = true;
+kbar.innerHTML = '<button type="button" data-k="next">Next</button><button type="button" data-k="log">Log set</button><button type="button" data-k="done">Done</button>';
+document.body.appendChild(kbar);
+const isSetInput = (el) => el && el.tagName === 'INPUT' && el.dataset && (el.dataset.f === 'w' || el.dataset.f === 'r');
+function placeKbar() {
+  if (kbar.hidden) return; const vv = window.visualViewport;
+  const bottom = vv ? vv.offsetTop + vv.height : window.innerHeight;
+  kbar.style.top = Math.round(bottom - kbar.offsetHeight) + 'px';
+  const el = document.activeElement; if (isSetInput(el)) kbar.querySelector('[data-k=next]').textContent = el.dataset.f === 'w' ? 'Next: reps' : 'Next set';
+}
+if (window.visualViewport) { visualViewport.addEventListener('resize', placeKbar); visualViewport.addEventListener('scroll', placeKbar); }
+document.addEventListener('focusin', (ev) => {
+  const t = ev.target; if (!isSetInput(t)) return;
+  const sel = () => { try { t.setSelectionRange(0, t.value.length); } catch (e) { t.select(); } };
+  sel(); setTimeout(sel, 0); setTimeout(sel, 80);
+  kbar.hidden = false; placeKbar(); setTimeout(placeKbar, 300);
+});
+document.addEventListener('focusout', () => { setTimeout(() => { if (!isSetInput(document.activeElement)) kbar.hidden = true; }, 120); });
+kbar.addEventListener('pointerdown', (ev) => ev.preventDefault()); // keep the keyboard open
+kbar.addEventListener('mousedown', (ev) => ev.preventDefault());
+kbar.addEventListener('click', (ev) => {
+  const b = ev.target.closest('[data-k]'); const el = document.activeElement; if (!b || !isSetInput(el)) return;
+  const [ei, si] = pair(el.dataset.v);
+  if (b.dataset.k === 'next') {
+    const nx = el.dataset.f === 'w' ? $(`input[data-f="r"][data-v="${ei}:${si}"]`) : $(`input[data-f="w"][data-v="${ei}:${si + 1}"]`);
+    if (nx) nx.focus(); else el.blur();
+  } else if (b.dataset.k === 'log') {
+    el.blur(); const c = $(`[data-a=toggle-set][data-v="${ei}:${si}"]`); if (c && c.getAttribute('aria-pressed') !== 'true') c.click();
+  } else el.blur();
 });
 
 // swipe-to-reveal on exercise rows (touch and mouse)
