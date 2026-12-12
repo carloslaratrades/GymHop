@@ -214,10 +214,30 @@ function render() {
   v.classList.toggle('pad-rest', !!S.active);
   v.innerHTML = tab === 'home' ? viewHome() : tab === 'workout' ? viewWorkout() : tab === 'history' ? viewHistory() : tab === 'progress' ? viewProgress() : tab === 'exercises' ? viewExercises() : '';
   v.scrollTop = keep;
+  if (S.kp && (tab !== 'workout' || !S.active || !S.active.ex[S.kp.ei] || !S.active.ex[S.kp.ei].s[S.kp.si])) kpClose();
   tickRest(); updateWake(); if (tab === 'progress') drawChart();
 }
 
 const IS_PREVIEW = /claude\.ai$/.test(location.hostname) || window.self !== window.top;
+function weekStart(t) { const d = new Date(t); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return d.getTime(); }
+function dashboard() {
+  if (!S.workouts.length) return '';
+  const goal = S.settings.weekGoal || 3; const thisWk = weekStart(Date.now()); const W = 8;
+  const weeks = Array.from({ length: W }, (_, i) => ({ t: thisWk - (W - 1 - i) * 7 * 864e5, n: 0, sets: 0, vol: 0 }));
+  for (const w of S.workouts) {
+    const ws = weekStart(w.start); const idx = W - 1 - Math.round((thisWk - ws) / (7 * 864e5)); if (idx < 0) break; if (idx >= W) continue;
+    weeks[idx].n++; w.ex.forEach((en) => en.s.forEach(([kg, r]) => { weeks[idx].sets++; weeks[idx].vol += (kg || 0) * (r || 0); }));
+  }
+  let streak = 0; for (let i = W - 2; i >= 0; i--) { if (weeks[i].n >= goal) streak++; else break; } if (weeks[W - 1].n >= goal) streak++;
+  const max = Math.max(goal + 1, ...weeks.map((x) => x.n));
+  const bw = 100 / W; const H = 120;
+  const bars = weeks.map((x, i) => { const h = (x.n / max) * H; const d = new Date(x.t); return `<rect x="${i * bw + bw * 0.22}%" y="${H - h}" width="${bw * 0.56}%" height="${Math.max(h, x.n ? 2 : 0)}" rx="4" fill="${i === W - 1 ? '#5EEAD4' : '#2DD4BF'}"/><text x="${i * bw + bw / 2}%" y="${H + 16}" text-anchor="middle" font-size="10" fill="#8B98A8">${d.getMonth() + 1}/${d.getDate()}</text>`; }).join('');
+  const gy = H - (goal / max) * H; const tw = weeks[W - 1]; const u = gym().unit;
+  return `<div class="row" style="justify-content:space-between;margin-top:8px"><h2>Dashboard</h2></div>
+  <div class="card"><div class="row" style="justify-content:space-between"><div><div style="font-weight:700">Workouts per week</div><div class="sub" style="font-size:12px">Goal ${goal} a week${streak ? ` · ${streak}-week streak` : ''}</div></div><button class="btn sm sec" data-a="goal-menu">Goal</button></div>
+  <svg width="100%" height="${H + 22}" style="display:block;margin-top:10px;overflow:visible" role="img" aria-label="Workouts per week for the last 8 weeks">${bars}<line x1="0" x2="100%" y1="${gy}" y2="${gy}" stroke="#FBBF24" stroke-dasharray="4 4" stroke-width="1.5"/><text x="100%" y="${gy - 4}" text-anchor="end" font-size="10" fill="#FBBF24">goal ${goal}</text></svg></div>
+  <div class="card row" style="justify-content:space-around;text-align:center"><div><div class="num" style="font-size:22px;font-weight:800">${tw.n}</div><div class="sub" style="font-size:12px">workouts this week</div></div><div><div class="num" style="font-size:22px;font-weight:800">${tw.sets}</div><div class="sub" style="font-size:12px">sets</div></div><div><div class="num" style="font-size:22px;font-weight:800">${fmtN(Math.round(Number(toDisp(tw.vol, u))))}</div><div class="sub" style="font-size:12px">${u} lifted</div></div></div>`;
+}
 function viewHome() {
   const g = gym(); const d = new Date();
   const stale = S.active && (Date.now() - (S.active.lastTouch || S.active.start)) > 3 * 3600e3;
@@ -234,7 +254,7 @@ function viewHome() {
   ${S.workouts.length ? '' : `<div class="card stack" style="gap:8px"><h2>Bring your Strong history</h2><div class="sub">Import your Strong CSV export to see previous weights, history and progress.</div><button class="btn sec" data-a="settings">Open import</button></div>`}
   <div class="stack" style="gap:10px"><div class="row" style="justify-content:space-between"><h2>Routines</h2></div>
   ${S.routines.length ? S.routines.map((r) => `<div class="list-btn"><span style="flex:1;display:flex;flex-direction:column;gap:3px"><span style="font-weight:700">${esc(r.name)}</span><span class="sub ell">${esc(r.ex.map((x) => (exById(x.e) || {}).name).filter(Boolean).join(', '))}</span></span><button class="btn sm sec" data-a="start-routine" data-v="${r.id}">Start</button><button class="icon" style="width:38px;height:38px" data-a="routine-menu" data-v="${r.id}" aria-label="Routine options">${svg('dots', 18)}</button></div>`).join('') : '<div class="empty">No routines yet. When you finish a workout, you can save it as a routine.</div>'}
-  </div></div>`;
+  </div>${dashboard()}</div>`;
 }
 
 function viewWorkout() {
@@ -251,8 +271,7 @@ function viewWorkout() {
       const ptxt = p ? (p[0] != null ? toDisp(p[0], u) + ' × ' + p[1] : p[1] + ' reps') : '—';
       return `<div class="sw setsw" data-w="80"><div class="acts"><button class="d" data-a="set-del" data-v="${ei}:${si}">Delete</button></div><div class="fg grid setrow ${st.d ? 'done' : ''}"><button class="setn" data-a="set-menu" data-v="${ei}:${si}" aria-label="Set ${si + 1} options">${si + 1}</button>
       <button class="prev" data-a="use-prev" data-v="${ei}:${si}" ${p ? '' : 'disabled'}>${esc(ptxt)}</button>
-      <input inputmode="decimal" enterkeyhint="next" aria-label="Weight in ${u}" data-f="w" data-v="${ei}:${si}" value="${esc(st.w == null ? '' : toDisp(st.w, u))}" placeholder="${p && p[0] != null ? esc(toDisp(p[0], u)) : ''}">
-      <input inputmode="numeric" enterkeyhint="done" aria-label="Reps" data-f="r" data-v="${ei}:${si}" value="${esc(st.r ?? '')}" placeholder="${p ? esc(p[1]) : ''}">
+      ${cellHtml(ei, si, 'w', st, p, u)}${cellHtml(ei, si, 'r', st, p, u)}
       <button class="chk" data-a="toggle-set" data-v="${ei}:${si}" aria-label="Complete set ${si + 1}" aria-pressed="${st.d ? 'true' : 'false'}">${svg('check', 16, 3)}</button></div></div>`;
     }).join('');
     return `<section class="ex"><div class="row" style="align-items:flex-start"><div style="flex:1;display:flex;flex-direction:column;gap:6px"><h2 style="font-size:16px">${esc(ex.name)}</h2>
@@ -276,15 +295,47 @@ function workoutSummary(w) {
   w.ex.forEach((en) => en.s.forEach((s) => { sets++; vol += (s[0] || 0) * (s[1] || 0); }));
   return { g, sets, vol };
 }
-function viewHistory() {
+function viewHistoryList() {
   if (!S.workouts.length) return `<h1>History</h1><div class="empty">No workouts yet. Finish a workout or import your Strong history from Settings.</div>`;
   const shown = S.workouts.slice(0, S.histLimit || 60); let last = '';
-  return `<h1 style="margin-bottom:12px">History</h1><div class="stack" style="gap:8px">` + shown.map((w) => {
+  return `<div class="stack" style="gap:8px">` + shown.map((w) => {
     const d = new Date(w.start); const m = MONTHS[d.getMonth()] + ' ' + d.getFullYear();
     const { g, sets, vol } = workoutSummary(w);
     const head = m !== last ? `<div class="sect">${m}</div>` : ''; last = m;
     return head + `<button class="list-btn" data-a="open-workout" data-v="${w.id}"><span style="flex:1;display:flex;flex-direction:column;gap:3px"><span style="font-weight:700">${esc(w.name)}</span><span class="sub">${DAYS[d.getDay()].slice(0, 3)} ${d.getDate()} · ${esc(g.name)} · ${fmtDur(w.dur)} · ${sets} sets · <span style="white-space:nowrap">${fmtN(Math.round(Number(toDisp(vol, g.unit))))} ${g.unit}</span></span></span><span style="color:var(--mute)">${svg('right', 18)}</span></button>`;
   }).join('') + (S.workouts.length > shown.length ? `<button class="btn sec" data-a="more-history">Show more (${fmtN(S.workouts.length - shown.length)} older)</button>` : '') + '</div>';
+}
+
+function histHeader() {
+  return `<h1 style="margin-bottom:12px">History</h1><div class="seg" style="margin-bottom:14px">${[['list', 'List'], ['cal', 'Calendar']].map(([k, l]) => `<button data-a="hist-mode" data-v="${k}" aria-pressed="${(S.histMode || 'cal') === k}">${l}</button>`).join('')}</div>`;
+}
+function viewHistory() {
+  if (!S.workouts.length) return `<h1>History</h1><div class="empty">No workouts yet. Finish a workout or import your Strong history from Settings.</div>`;
+  if ((S.histMode || 'cal') === 'list') return histHeader() + viewHistoryList();
+  const now = new Date();
+  if (!S.cal) S.cal = { y: now.getFullYear(), m: now.getMonth(), sel: null };
+  const { y, m } = S.cal;
+  const byDay = {};
+  for (const w of S.workouts) { const d = new Date(w.start); if (d.getFullYear() === y && d.getMonth() === m) (byDay[d.getDate()] = byDay[d.getDate()] || []).push(w); }
+  const first = new Date(y, m, 1).getDay(); const days = new Date(y, m + 1, 0).getDate();
+  const cells = [];
+  for (let i = 0; i < first; i++) cells.push('<button class="out" tabindex="-1" aria-hidden="true"></button>');
+  for (let d = 1; d <= days; d++) {
+    const n = (byDay[d] || []).length; const isToday = d === now.getDate() && m === now.getMonth() && y === now.getFullYear();
+    cells.push(`<button class="${n ? 'has' : ''} ${isToday ? 'today' : ''} ${S.cal.sel === d ? 'sel' : ''}" data-a="cal-day" data-v="${d}" aria-label="${MONTHS[m]} ${d}${n ? ', ' + n + ' workout' + (n > 1 ? 's' : '') : ''}">${d}${n > 1 ? `<i>${n}</i>` : ''}</button>`);
+  }
+  const count = Object.values(byDay).reduce((t, l) => t + l.length, 0);
+  const sel = S.cal.sel && byDay[S.cal.sel] ? byDay[S.cal.sel] : null;
+  const list = (sel || Object.keys(byDay).sort((a2, b2) => b2 - a2).flatMap((d) => byDay[d])).map((w) => {
+    const g = gym(w.gym); const d = new Date(w.start); let sets = 0; w.ex.forEach((en) => { sets += en.s.length; });
+    return `<button class="list-btn" data-a="open-workout" data-v="${w.id}"><span style="flex:1;display:flex;flex-direction:column;gap:3px"><span style="font-weight:700">${esc(w.name)}</span><span class="sub">${DAYS[d.getDay()].slice(0, 3)} ${MONTHS[d.getMonth()]} ${d.getDate()} · ${esc(g.name)} · ${fmtDur(w.dur)} · ${sets} sets</span></span><span style="color:var(--mute)">${svg('right', 18)}</span></button>`;
+  }).join('');
+  return histHeader() + `<div class="card stack" style="gap:10px">
+  <div class="row" style="justify-content:space-between"><button class="icon" data-a="cal-move" data-v="-1" aria-label="Previous month" style="transform:scaleX(-1)">${svg('right', 18)}</button>
+  <div style="text-align:center"><div style="font-weight:800;font-size:18px">${MONTHS[m]} ${y}</div><div class="sub" style="font-size:12px">${count} workout${count === 1 ? '' : 's'}</div></div>
+  <button class="icon" data-a="cal-move" data-v="1" aria-label="Next month">${svg('right', 18)}</button></div>
+  <div class="cal">${['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((x) => `<span class="dow">${x}</span>`).join('')}${cells.join('')}</div></div>
+  <div class="sect">${sel ? `${MONTHS[m]} ${S.cal.sel}` : `All of ${MONTHS[m]}`}</div><div class="stack" style="gap:8px">${list || '<div class="empty">No workouts this month.</div>'}</div>`;
 }
 
 function exerciseRows(mode) {
@@ -479,7 +530,7 @@ function drawChart() {
 }
 
 // ---------- layer (sheets) ----------
-function openLayer(html, full) { $('#layer').innerHTML = `<div class="scrim" data-a="scrim"><div class="sheet ${full ? 'full' : ''}" role="dialog" aria-modal="true"><span class="grab"></span>${html}</div></div>`; }
+function openLayer(html, full) { if (S.kp) kpClose(); $('#layer').innerHTML = `<div class="scrim" data-a="scrim"><div class="sheet ${full ? 'full' : ''}" role="dialog" aria-modal="true"><span class="grab"></span>${html}</div></div>`; }
 function closeLayer() { $('#layer').innerHTML = ''; S.layer = null; S.cleanup = false; S.sel = []; S.replaceIdx = null; }
 function refreshLayer() { if (S.layer === 'picker') openPicker(true); }
 function openPicker(keep) {
@@ -716,7 +767,13 @@ document.addEventListener('click', async (ev) => {
   const a = t.dataset.a, v = t.dataset.v;
   const w = S.active;
   switch (a) {
-    case 'tab': S.lastTab = null; S.tab = v === 'home' && S.active && S.tab !== 'workout' ? 'workout' : v; S.cleanup = false; render(); $('#view').scrollTop = 0; break;
+    case 'cell': { const [ei, si, f] = v.split(':'); kpOpen(+ei, +si, f); break; }
+    case 'hist-mode': S.histMode = v; render(); break;
+    case 'cal-move': { const d = new Date(S.cal.y, S.cal.m + +v, 1); S.cal = { y: d.getFullYear(), m: d.getMonth(), sel: null }; render(); break; }
+    case 'cal-day': S.cal.sel = S.cal.sel === +v ? null : +v; render(); break;
+    case 'goal-set': S.settings.weekGoal = +v; save('settings'); closeLayer(); render(); break;
+    case 'goal-menu': S.layer = 'goal'; openLayer(`<h2>Weekly workout goal</h2><div class="seg">${[2, 3, 4, 5, 6].map((n) => `<button data-a="goal-set" data-v="${n}" aria-pressed="${(S.settings.weekGoal || 3) === n}">${n}</button>`).join('')}</div><button class="btn sm ghost" data-a="close">Close</button>`); break;
+    case 'tab': kpClose(); S.lastTab = null; S.tab = v === 'home' && S.active && S.tab !== 'workout' ? 'workout' : v; S.cleanup = false; render(); $('#view').scrollTop = 0; break;
     case 'scrim': case 'close': closeLayer(); render(); break;
     case 'start': newWorkout(); break;
     case 'start-routine': { if (S.active) { toast('Finish or cancel your current workout first'); break; } const r = S.routines.find((x) => x.id === v); newWorkout(r.name, r.ex.filter((x) => exById(x.e)).map((x) => ({ e: x.e, s: Array.from({ length: x.n || 3 }, () => ({ w: null, r: null, d: false })) }))); break; }
@@ -757,6 +814,7 @@ document.addEventListener('click', async (ev) => {
       const [ei, si] = pair(v); const st = w.ex[ei].s[si];
       const prev = previousSets(w.ex[ei].e, w.gym); const p = prev && prev.sets[si];
       if (!st.d) { if (st.w == null && p && p[0] != null) st.w = p[0]; if ((st.r == null || st.r === '') && p) st.r = p[1]; }
+      if (S.kp) kpClose();
       st.d = !st.d; if (st.d) w.lastSet = Date.now(); touch();
       if (st.d) { const ex = exById(w.ex[ei].e); startRest(ex && ex.rest != null ? ex.rest : S.settings.rest, ex ? ex.name : ''); }
       render(); break;
@@ -897,37 +955,94 @@ document.addEventListener('keydown', (ev) => {
   else if (t.dataset.f === 'r') { ev.preventDefault(); t.blur(); const c = t.parentElement.querySelector('[data-a=toggle-set]'); if (c && c.getAttribute('aria-pressed') !== 'true') c.click(); }
 });
 
-// ---------- number keypad bar: tap selects the old value; Next / Log set / Done ----------
-const kbar = document.createElement('div'); kbar.id = 'kbar'; kbar.className = 'kbar'; kbar.hidden = true;
-kbar.innerHTML = '<button type="button" data-k="next">Next</button><button type="button" data-k="log">Log set</button><button type="button" data-k="done">Done</button>';
-document.body.appendChild(kbar);
-const isSetInput = (el) => el && el.tagName === 'INPUT' && el.dataset && (el.dataset.f === 'w' || el.dataset.f === 'r');
-function placeKbar() {
-  if (kbar.hidden) return; const vv = window.visualViewport;
-  const bottom = vv ? vv.offsetTop + vv.height : window.innerHeight;
-  kbar.style.top = Math.round(bottom - kbar.offsetHeight) + 'px';
-  const el = document.activeElement; if (isSetInput(el)) kbar.querySelector('[data-k=next]').textContent = el.dataset.f === 'w' ? 'Next: reps' : 'Next set';
+// ---------- GymHop number pad (replaces the iPhone keyboard, so the page never jumps) ----------
+S.kp = null; // { ei, si, f, fresh }
+function cellText(st, f, p, u) {
+  const v = f === 'w' ? (st.w == null ? null : toDisp(st.w, u)) : (st.r == null || st.r === '' ? null : String(st.r));
+  if (v != null) return { t: v, ph: false };
+  const pv = p ? (f === 'w' ? (p[0] != null ? toDisp(p[0], u) : '') : String(p[1])) : '';
+  return { t: pv, ph: true };
 }
-if (window.visualViewport) { visualViewport.addEventListener('resize', placeKbar); visualViewport.addEventListener('scroll', placeKbar); }
-document.addEventListener('focusin', (ev) => {
-  const t = ev.target; if (!isSetInput(t)) return;
-  const sel = () => { try { t.setSelectionRange(0, t.value.length); } catch (e) { t.select(); } };
-  sel(); setTimeout(sel, 0); setTimeout(sel, 80);
-  kbar.hidden = false; placeKbar(); setTimeout(placeKbar, 300);
-});
-document.addEventListener('focusout', () => { setTimeout(() => { if (!isSetInput(document.activeElement)) kbar.hidden = true; }, 120); });
-kbar.addEventListener('pointerdown', (ev) => ev.preventDefault()); // keep the keyboard open
-kbar.addEventListener('mousedown', (ev) => ev.preventDefault());
-kbar.addEventListener('click', (ev) => {
-  const b = ev.target.closest('[data-k]'); const el = document.activeElement; if (!b || !isSetInput(el)) return;
-  const [ei, si] = pair(el.dataset.v);
-  if (b.dataset.k === 'next') {
-    const nx = el.dataset.f === 'w' ? $(`input[data-f="r"][data-v="${ei}:${si}"]`) : $(`input[data-f="w"][data-v="${ei}:${si + 1}"]`);
-    if (nx) nx.focus(); else el.blur();
-  } else if (b.dataset.k === 'log') {
-    el.blur(); const c = $(`[data-a=toggle-set][data-v="${ei}:${si}"]`); if (c && c.getAttribute('aria-pressed') !== 'true') c.click();
-  } else el.blur();
-});
+function cellHtml(ei, si, f, st, p, u) {
+  const c = cellText(st, f, p, u); const on = S.kp && S.kp.ei === ei && S.kp.si === si && S.kp.f === f;
+  return `<button class="cell ${c.ph ? 'ph' : ''} ${on ? 'on' : ''}" data-a="cell" data-v="${ei}:${si}:${f}" aria-label="${f === 'w' ? 'Weight' : 'Reps'} for set ${si + 1}">${esc(c.t)}</button>`;
+}
+const kpEl = () => $('#kp');
+function kpRefreshCell(ei, si, f) {
+  const w = S.active; const btn = $(`[data-a=cell][data-v="${ei}:${si}:${f}"]`); if (!btn || !w || !w.ex[ei]) return;
+  const prev = previousSets(w.ex[ei].e, w.gym); const p = prev && prev.sets[si];
+  const c = cellText(w.ex[ei].s[si], f, p, exUnit(w.ex[ei].e, w.gym));
+  btn.textContent = c.t; btn.classList.toggle('ph', c.ph);
+  btn.classList.toggle('on', !!(S.kp && S.kp.ei === ei && S.kp.si === si && S.kp.f === f));
+}
+function kpOpen(ei, si, f) {
+  const old = S.kp; S.kp = { ei, si, f, fresh: true };
+  if (old) kpRefreshCell(old.ei, old.si, old.f);
+  kpRefreshCell(ei, si, f);
+  const k = kpEl(); k.hidden = false; $('#app').classList.add('kp-open');
+  const w = S.active; const u = exUnit(w.ex[ei].e, w.gym);
+  $('#kp-unit').textContent = f === 'w' ? u : 'reps';
+  $('#kp-next').textContent = f === 'w' ? 'Next' : (si + 1 < w.ex[ei].s.length ? 'Next set' : 'Next');
+  // one controlled scroll, only if the cell is hidden
+  requestAnimationFrame(() => {
+    const btn = $(`[data-a=cell][data-v="${ei}:${si}:${f}"]`); const view = $('#view'); if (!btn) return;
+    const r = btn.getBoundingClientRect(); const kTop = k.getBoundingClientRect().top; const head = $('.whead'); const hb = head ? head.getBoundingClientRect().bottom : 0;
+    if (r.bottom > kTop - 12) view.scrollTop += r.bottom - kTop + 24;
+    else if (r.top < hb + 8) view.scrollTop -= hb + 8 - r.top;
+  });
+}
+function kpClose() {
+  const old = S.kp; S.kp = null; const k = kpEl(); if (k) k.hidden = true; $('#app').classList.remove('kp-open');
+  if (old) kpRefreshCell(old.ei, old.si, old.f);
+}
+function kpSet(str) {
+  const w = S.active; const { ei, si, f } = S.kp; const sets = w.ex[ei].s; const st = sets[si]; const u = exUnit(w.ex[ei].e, w.gym);
+  if (f === 'w') st.w = str === '' || str === '.' ? null : toKg(str, u); else st.r = str === '' ? null : parseInt(str, 10);
+  st.edited = true; kpRefreshCell(ei, si, f);
+  if (str !== '' && str !== '.') for (let j = si + 1; j < sets.length; j++) { const n = sets[j]; if (n.d || n.edited) continue; n[f] = st[f]; kpRefreshCell(ei, j, f); }
+  touch(false);
+}
+function kpKey(k) {
+  const w = S.active; if (!w || !S.kp) return;
+  const { ei, si, f } = S.kp; const st = w.ex[ei].s[si]; const u = exUnit(w.ex[ei].e, w.gym);
+  const curStr = f === 'w' ? (st.w == null ? '' : toDisp(st.w, u)) : (st.r == null ? '' : String(st.r));
+  if (/^[0-9]$/.test(k) || k === '.') {
+    if (k === '.' && f === 'r') return;
+    let str = S.kp.fresh ? '' : curStr;
+    if (k === '.' && str.includes('.')) return;
+    if (str.replace('.', '').length >= 5) return;
+    str = (str === '0' && k !== '.') ? k : str + k;
+    S.kp.fresh = false; kpSet(str);
+  } else if (k === 'back') {
+    const str = S.kp.fresh ? '' : curStr.slice(0, -1); S.kp.fresh = false; kpSet(str);
+  } else if (k === 'minus' || k === 'plus') {
+    const prev = previousSets(w.ex[ei].e, w.gym); const p = prev && prev.sets[si];
+    let base = Number(curStr || (p ? (f === 'w' ? (p[0] != null ? toDisp(p[0], u) : 0) : p[1]) : 0)) || 0;
+    const step = f === 'w' ? (u === 'lb' ? 5 : 2.5) : 1;
+    base = Math.max(0, base + (k === 'plus' ? step : -step));
+    S.kp.fresh = true; kpSet(String(base));
+  } else if (k === 'next') {
+    if (f === 'w') kpOpen(ei, si, 'r');
+    else if (si + 1 < w.ex[ei].s.length) kpOpen(ei, si + 1, 'w');
+    else if (ei + 1 < w.ex.length && w.ex[ei + 1].s.length) kpOpen(ei + 1, 0, 'w');
+    else kpClose();
+  } else if (k === 'log') {
+    kpClose(); const c = $(`[data-a=toggle-set][data-v="${ei}:${si}"]`); if (c && c.getAttribute('aria-pressed') !== 'true') c.click();
+  } else if (k === 'hide') kpClose();
+}
+(function buildKp() {
+  const k = document.createElement('div'); k.id = 'kp'; k.className = 'kp'; k.hidden = true; k.setAttribute('role', 'group'); k.setAttribute('aria-label', 'Number pad');
+  const key = (v, label, cls = '') => `<button type="button" class="${cls}" data-k="${v}" aria-label="${v}">${label}</button>`;
+  k.innerHTML = `<div class="kp-grid">
+  ${key('1', '1')}${key('2', '2')}${key('3', '3')}${key('hide', '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="11" rx="2"/><path d="M7 8h.01M11 8h.01M15 8h.01M8 12h8M9 19l3 2 3-2"/></svg>', 'fn')}
+  ${key('4', '4')}${key('5', '5')}${key('6', '6')}${key('log', 'Log set', 'fn')}
+  ${key('7', '7')}${key('8', '8')}${key('9', '9')}<div class="pm">${key('minus', '−', 'fn')}${key('plus', '+', 'fn')}</div>
+  ${key('.', '.')}${key('0', '0')}${key('back', '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 5H8l-6 7 6 7h13z"/><path d="M17 9l-6 6M11 9l6 6"/></svg>')}<button type="button" class="next" data-k="next" id="kp-next">Next</button>
+  </div><div class="kp-unit" id="kp-unit"></div>`;
+  $('#app').appendChild(k);
+  k.addEventListener('pointerdown', (ev) => { const b = ev.target.closest('[data-k]'); if (!b) return; ev.preventDefault(); b.classList.add('down'); kpKey(b.dataset.k); });
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach((t) => k.addEventListener(t, () => k.querySelectorAll('.down').forEach((x) => x.classList.remove('down'))));
+})();
 
 // swipe-to-reveal on exercise rows (touch and mouse)
 let sw = null;
